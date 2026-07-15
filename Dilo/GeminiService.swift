@@ -8,6 +8,7 @@ enum GeminiServiceError: Error, LocalizedError {
     case missingAPIKey
     case network
     case invalidResponse
+    case invalidAPIKey
     case rateLimited
     case serviceUnavailable
 
@@ -16,6 +17,7 @@ enum GeminiServiceError: Error, LocalizedError {
         case .missingAPIKey: "Gemini API Key is not configured. See the README for setup instructions."
         case .network: "Could not connect. Check your internet connection and try again."
         case .invalidResponse: "Gemini returned an invalid response. Please try again."
+        case .invalidAPIKey: "The Gemini API Key was rejected. Check your API configuration."
         case .rateLimited: "Too many requests. Please try again later."
         case .serviceUnavailable: "The API is temporarily unavailable. Please try again later."
         }
@@ -27,8 +29,9 @@ struct GeminiService: GeminiServing {
 
     init() {
         let configuration = URLSessionConfiguration.ephemeral
-        configuration.timeoutIntervalForRequest = 30
-        configuration.timeoutIntervalForResource = 45
+        configuration.timeoutIntervalForRequest = 45
+        configuration.timeoutIntervalForResource = 60
+        configuration.waitsForConnectivity = true
         session = URLSession(configuration: configuration)
     }
 
@@ -42,21 +45,14 @@ struct GeminiService: GeminiServing {
 
         var request = URLRequest(url: url)
         request.httpMethod = "POST"
-        request.timeoutInterval = 30
+        request.timeoutInterval = 45
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue(apiKey, forHTTPHeaderField: "x-goog-api-key")
         request.httpBody = try JSONEncoder().encode(makeRequest(sourceText: sourceText))
 
         let data: Data
         let response: URLResponse
-        do {
-            (data, response) = try await session.data(for: request)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            debugPrint("Gemini network error:", error)
-            throw GeminiServiceError.network
-        }
+        (data, response) = try await perform(request)
 
         guard let httpResponse = response as? HTTPURLResponse else {
             throw GeminiServiceError.invalidResponse
@@ -64,6 +60,7 @@ struct GeminiService: GeminiServing {
         guard (200...299).contains(httpResponse.statusCode) else {
             debugPrint("Gemini HTTP status:", httpResponse.statusCode)
             switch httpResponse.statusCode {
+            case 401, 403: throw GeminiServiceError.invalidAPIKey
             case 429: throw GeminiServiceError.rateLimited
             case 500...599: throw GeminiServiceError.serviceUnavailable
             default: throw GeminiServiceError.invalidResponse
@@ -72,15 +69,52 @@ struct GeminiService: GeminiServing {
 
         do {
             let envelope = try JSONDecoder().decode(GeminiResponse.self, from: data)
-            guard let text = envelope.candidates.first?.content.parts.first?.text else {
+            let textParts = envelope.candidates
+                .flatMap(\.content.parts)
+                .compactMap(\.text)
+
+            guard let expression = textParts.reversed().lazy.compactMap({ text in
+                try? parseExpression(from: text)
+            }).first else {
+                #if DEBUG
+                debugPrint("Gemini response contained no valid expression. Text parts:", textParts.count)
+                #endif
                 throw GeminiServiceError.invalidResponse
             }
-            return try parseExpression(from: text)
+            return expression
         } catch let error as GeminiServiceError {
             throw error
         } catch {
             debugPrint("Gemini decode error:", error)
             throw GeminiServiceError.invalidResponse
+        }
+    }
+
+    private func perform(_ request: URLRequest) async throws -> (Data, URLResponse) {
+        for attempt in 0..<2 {
+            do {
+                return try await session.data(for: request)
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as URLError where attempt == 0 && isRetryable(error) {
+                debugPrint("Transient Gemini network error; retrying:", error.code.rawValue)
+                try await Task.sleep(for: .milliseconds(400))
+            } catch {
+                debugPrint("Gemini network error:", error)
+                throw GeminiServiceError.network
+            }
+        }
+        throw GeminiServiceError.network
+    }
+
+    private func isRetryable(_ error: URLError) -> Bool {
+        switch error.code {
+        case .timedOut, .networkConnectionLost, .cannotConnectToHost,
+             .cannotFindHost, .dnsLookupFailed, .notConnectedToInternet,
+             .secureConnectionFailed:
+            true
+        default:
+            false
         }
     }
 
@@ -111,25 +145,19 @@ struct GeminiService: GeminiServing {
 
     private func makeRequest(sourceText: String) -> GeminiRequest {
         let systemPrompt = """
-        Detect the language of the user's input automatically and convert their intended meaning into Spanish.
-        The input may be in any language. Preserve the intended meaning rather than the source sentence structure.
-        Produce natural everyday Spanish that a native speaker would realistically use.
-        Prefer neutral Spanish that is widely understood. Keep the expression concise.
-        Avoid textbook-like or overly formal phrasing unless the context requires it.
-        Return valid JSON only. Do not include Markdown code fences.
-        Do not add explanations outside the JSON structure.
-        The JSON must contain exactly: primary, casual, note, breakdown, and casualBreakdown.
-        primary, casual, and note must be strings. breakdown and casualBreakdown must be arrays of objects with exactly two string fields: word and meaning.
-        primary is the most natural and safe expression; casual is a more conversational alternative.
-        note is one very short note written in the user's detected source language, only when a regional or tone difference is worth mentioning; otherwise use an empty string.
-        Break down every word in the primary expression in its original order. Create exactly one breakdown item for each whitespace-separated Spanish word; never combine multiple words into one item. Each meaning must be concise and written in the user's detected source language. Keep punctuation attached to its word and do not create punctuation-only entries.
-        Apply the same rules to casualBreakdown, using every word from the casual expression in its original order.
+        Detect the input language and express its intent in concise, natural, neutral everyday Spanish—not a literal translation.
+        primary: safest natural phrasing. casual: a more conversational alternative.
+        note: a very short note in the source language only when tone or region matters; otherwise "".
+        breakdown and casualBreakdown: exactly one item per whitespace-separated word of their respective Spanish sentence, in order. Never combine words. Keep punctuation attached. meaning must be concise and in the source language.
+        Return valid JSON only, with no Markdown or extra text.
         """
         return GeminiRequest(
             systemInstruction: .init(parts: [.init(text: systemPrompt)]),
             contents: [.init(parts: [.init(text: sourceText)])],
             generationConfig: .init(
                 responseMimeType: "application/json",
+                maxOutputTokens: 768,
+                thinkingConfig: .init(thinkingLevel: "minimal"),
                 responseSchema: .init(
                     type: "OBJECT",
                     properties: [
@@ -181,8 +209,11 @@ private struct GeminiRequest: Encodable {
     struct Part: Encodable { let text: String }
     struct GenerationConfig: Encodable {
         let responseMimeType: String
+        let maxOutputTokens: Int
+        let thinkingConfig: ThinkingConfig
         let responseSchema: Schema
     }
+    struct ThinkingConfig: Encodable { let thinkingLevel: String }
     final class Schema: Encodable {
         let type: String
         var properties: [String: Schema]?
