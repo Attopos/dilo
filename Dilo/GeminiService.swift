@@ -95,7 +95,12 @@ struct GeminiService: GeminiServing {
               !expression.primary.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !expression.casual.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
               !expression.breakdown.isEmpty,
+              !expression.casualBreakdown.isEmpty,
               expression.breakdown.allSatisfy({
+                  !$0.word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                      && !$0.meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+              }),
+              expression.casualBreakdown.allSatisfy({
                   !$0.word.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                       && !$0.meaning.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
               }) else {
@@ -113,11 +118,12 @@ struct GeminiService: GeminiServing {
         Avoid textbook-like or overly formal phrasing unless the context requires it.
         Return valid JSON only. Do not include Markdown code fences.
         Do not add explanations outside the JSON structure.
-        The JSON must contain exactly: primary, casual, note, and breakdown.
-        primary, casual, and note must be strings. breakdown must be an array of objects with exactly two string fields: word and meaning.
+        The JSON must contain exactly: primary, casual, note, breakdown, and casualBreakdown.
+        primary, casual, and note must be strings. breakdown and casualBreakdown must be arrays of objects with exactly two string fields: word and meaning.
         primary is the most natural and safe expression; casual is a more conversational alternative.
         note is one very short note written in the user's detected source language, only when a regional or tone difference is worth mentioning; otherwise use an empty string.
         Break down every word in the primary expression in its original order. Create exactly one breakdown item for each whitespace-separated Spanish word; never combine multiple words into one item. Each meaning must be concise and written in the user's detected source language. Keep punctuation attached to its word and do not create punctuation-only entries.
+        Apply the same rules to casualBreakdown, using every word from the casual expression in its original order.
         """
         return GeminiRequest(
             systemInstruction: .init(parts: [.init(text: systemPrompt)]),
@@ -140,9 +146,20 @@ struct GeminiService: GeminiServing {
                                 ],
                                 required: ["word", "meaning"]
                             )
+                        ),
+                        "casualBreakdown": .init(
+                            type: "ARRAY",
+                            items: .init(
+                                type: "OBJECT",
+                                properties: [
+                                    "word": .init(type: "STRING"),
+                                    "meaning": .init(type: "STRING")
+                                ],
+                                required: ["word", "meaning"]
+                            )
                         )
                     ],
-                    required: ["primary", "casual", "note", "breakdown"]
+                    required: ["primary", "casual", "note", "breakdown", "casualBreakdown"]
                 )
             )
         )

@@ -4,31 +4,52 @@ import UIKit
 struct ContentView: View {
     @StateObject private var viewModel = ExpressionViewModel()
     @State private var showingCopiedConfirmation = false
+    @State private var showingHistory = false
 
     var body: some View {
-        NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 24) {
-                    intro
-                    inputCard
-                    resultContent
-                    historySection
+        ZStack(alignment: .leading) {
+            NavigationStack {
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 24) {
+                        intro
+                        inputCard
+                        resultContent
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.top, 8)
+                    .padding(.bottom, 32)
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 8)
-                .padding(.bottom, 32)
+                .scrollDismissesKeyboard(.interactively)
+                .background(DiloPalette.background)
+                .navigationTitle("Dilo")
+                .navigationBarTitleDisplayMode(.large)
+                .tint(DiloPalette.accent)
+                .toolbar {
+                    ToolbarItem(placement: .topBarLeading) {
+                        Button { showingHistory = true } label: {
+                            Image(systemName: "line.3.horizontal")
+                        }
+                        .accessibilityLabel("Open history")
+                    }
+                    ToolbarItem(placement: .topBarTrailing) {
+                        if !viewModel.input.isEmpty || viewModel.state != .idle {
+                            Button("Clear", role: .destructive) { viewModel.clear() }
+                                .accessibilityLabel("Clear input and result")
+                        }
+                    }
+                }
             }
-            .background(DiloPalette.background)
-            .navigationTitle("Dilo")
-            .navigationBarTitleDisplayMode(.large)
-            .tint(DiloPalette.accent)
-            .toolbar {
-                if !viewModel.input.isEmpty || viewModel.state != .idle {
-                    Button("Clear", role: .destructive) { viewModel.clear() }
-                        .accessibilityLabel("Clear input and result")
-                }
+
+            if showingHistory {
+                Color.black.opacity(0.28)
+                    .ignoresSafeArea()
+                    .onTapGesture { showingHistory = false }
+                    .accessibilityHidden(true)
+                historySidebar
+                    .transition(.move(edge: .leading))
             }
         }
+        .animation(.easeOut(duration: 0.2), value: showingHistory)
         .onDisappear { viewModel.stopSpeaking() }
     }
 
@@ -130,6 +151,15 @@ struct ContentView: View {
                 Text(expression.casual)
                     .font(.body)
                     .textSelection(.enabled)
+                HStack(spacing: 12) {
+                    actionButton("Play", icon: "play.fill") {
+                        viewModel.speak(expression.casual, slowly: false)
+                    }
+                    actionButton("Slow", icon: "tortoise.fill") {
+                        viewModel.speak(expression.casual, slowly: true)
+                    }
+                }
+                .padding(.top, 4)
                 if !expression.note.isEmpty {
                     Text(expression.note)
                         .font(.footnote)
@@ -143,18 +173,16 @@ struct ContentView: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
 
-                ForEach(expression.breakdown) { item in
-                    HStack(alignment: .firstTextBaseline, spacing: 12) {
-                        Text(item.word)
-                            .font(.body.weight(.medium))
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                        Text(item.meaning)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .accessibilityElement(children: .combine)
-                }
+                wordBreakdown(expression.breakdown)
+            }
+
+            Divider()
+            VStack(alignment: .leading, spacing: 12) {
+                Text("Casual word breakdown")
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+
+                wordBreakdown(expression.casualBreakdown)
             }
         }
         .cardStyle()
@@ -166,52 +194,122 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private var historySection: some View {
-        if !viewModel.history.isEmpty {
-            VStack(alignment: .leading, spacing: 14) {
-                HStack {
-                    Text("History")
-                        .font(.headline)
-                        .foregroundStyle(DiloPalette.accent)
-                    Spacer()
-                    Button("Clear history", role: .destructive) {
-                        viewModel.clearHistory()
+    private func wordBreakdown(_ items: [WordMeaning]) -> some View {
+        ForEach(items) { item in
+            Button {
+                viewModel.speak(item.word, slowly: false)
+            } label: {
+                HStack(alignment: .firstTextBaseline, spacing: 12) {
+                    HStack(spacing: 7) {
+                        Text(item.word)
+                            .font(.body.weight(.medium))
+                        Image(systemName: "speaker.wave.2.fill")
+                            .font(.caption)
+                            .foregroundStyle(DiloPalette.accent)
                     }
-                    .font(.footnote)
-                    .accessibilityLabel("Clear all history")
-                }
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                ForEach(viewModel.history) { item in
-                    Button {
-                        viewModel.openHistoryItem(item)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 5) {
-                            Text(item.sourceText)
-                                .font(.subheadline)
-                                .foregroundStyle(DiloPalette.ink)
-                                .lineLimit(1)
-                            Text(item.expression.primary)
-                                .font(.body.weight(.medium))
-                                .foregroundStyle(DiloPalette.accent)
-                                .lineLimit(1)
-                            Text(item.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(Locale(identifier: "en_US"))))
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
+                    Text(item.meaning)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityLabel("Open history item: \(item.expression.primary)")
-
-                    if item.id != viewModel.history.last?.id {
-                        Divider()
-                    }
                 }
+                .contentShape(Rectangle())
             }
-            .cardStyle()
+            .buttonStyle(.plain)
+            .accessibilityLabel("Play \(item.word). \(item.meaning)")
         }
+    }
+
+    private var historySidebar: some View {
+        VStack(spacing: 0) {
+            HStack {
+                Text("History")
+                    .font(.title2.weight(.semibold))
+                    .foregroundStyle(DiloPalette.ink)
+                Spacer()
+                Button { showingHistory = false } label: {
+                    Image(systemName: "xmark")
+                        .font(.body.weight(.semibold))
+                        .frame(width: 36, height: 36)
+                        .background(DiloPalette.input, in: Circle())
+                }
+                .accessibilityLabel("Close history")
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 16)
+            .padding(.bottom, 14)
+
+            Button {
+                viewModel.clear()
+                showingHistory = false
+            } label: {
+                Label("New phrase", systemImage: "square.and.pencil")
+                    .fontWeight(.medium)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(12)
+                    .background(DiloPalette.input, in: RoundedRectangle(cornerRadius: 12))
+            }
+            .buttonStyle(.plain)
+            .foregroundStyle(DiloPalette.accent)
+            .padding(.horizontal, 16)
+            .padding(.bottom, 12)
+
+            Divider()
+
+            if viewModel.history.isEmpty {
+                ContentUnavailableView(
+                    "No history yet",
+                    systemImage: "clock.arrow.circlepath",
+                    description: Text("Your generated phrases will appear here.")
+                )
+                .frame(maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 4) {
+                        ForEach(viewModel.history) { item in
+                            Button {
+                                viewModel.openHistoryItem(item)
+                                showingHistory = false
+                            } label: {
+                                VStack(alignment: .leading, spacing: 5) {
+                                    Text(item.sourceText)
+                                        .font(.subheadline)
+                                        .foregroundStyle(DiloPalette.ink)
+                                        .lineLimit(1)
+                                    Text(item.expression.primary)
+                                        .font(.footnote)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                    Text(item.createdAt.formatted(.dateTime.month(.abbreviated).day().hour().minute().locale(Locale(identifier: "en_US"))))
+                                        .font(.caption2)
+                                        .foregroundStyle(.tertiary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(12)
+                                .contentShape(RoundedRectangle(cornerRadius: 12))
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("Open history item: \(item.expression.primary)")
+                        }
+                    }
+                    .padding(8)
+                }
+
+                Divider()
+                Button("Clear history", role: .destructive) {
+                    viewModel.clearHistory()
+                }
+                .font(.footnote.weight(.medium))
+                .padding(16)
+                .accessibilityLabel("Clear all history")
+            }
+        }
+        .frame(width: min(UIScreen.main.bounds.width * 0.86, 360))
+        .frame(maxHeight: .infinity)
+        .background(DiloPalette.card)
+        .ignoresSafeArea(edges: .bottom)
+        .shadow(color: .black.opacity(0.16), radius: 18, x: 8)
     }
 
     private func actionButton(_ title: String, icon: String, action: @escaping () -> Void) -> some View {
