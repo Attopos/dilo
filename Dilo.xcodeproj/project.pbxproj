@@ -155,6 +155,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A00000000000000000000002 /* Config/Base.xcconfig */;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = DC9UKDP974;
@@ -182,6 +183,7 @@
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = A00000000000000000000002 /* Config/Base.xcconfig */;
 			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				DEVELOPMENT_TEAM = DC9UKDP974;

@@ -3,7 +3,7 @@ import UIKit
 
 struct ContentView: View {
     @StateObject private var viewModel = ExpressionViewModel()
-    @State private var showingCopiedConfirmation = false
+    @State private var copiedText: String?
     @State private var showingHistory = false
 
     var body: some View {
@@ -120,51 +120,54 @@ struct ContentView: View {
     }
 
     private func resultCard(_ expression: SpanishExpression) -> some View {
+        VStack(spacing: 16) {
+            expressionCard(
+                title: "Natural",
+                sentence: expression.primary,
+                breakdown: expression.breakdown,
+                note: ""
+            )
+            expressionCard(
+                title: "More casual",
+                sentence: expression.casual,
+                breakdown: expression.casualBreakdown,
+                note: expression.note
+            )
+        }
+    }
+
+    private func expressionCard(
+        title: String,
+        sentence: String,
+        breakdown: [WordMeaning],
+        note: String
+    ) -> some View {
         VStack(alignment: .leading, spacing: 18) {
-            Text("Spanish")
+            Text(title)
                 .font(.headline)
                 .foregroundStyle(DiloPalette.accent)
 
-            Text(expression.primary)
+            Text(sentence)
                 .font(.title2.weight(.semibold))
                 .foregroundStyle(DiloPalette.ink)
                 .textSelection(.enabled)
 
             HStack(spacing: 12) {
-                actionButton("Play", icon: "play.fill") { viewModel.speak(expression.primary, slowly: false) }
-                actionButton("Slow", icon: "tortoise.fill") { viewModel.speak(expression.primary, slowly: true) }
-                actionButton(showingCopiedConfirmation ? "Copied" : "Copy", icon: "doc.on.doc") {
-                    UIPasteboard.general.string = expression.primary
-                    showingCopiedConfirmation = true
-                    Task {
-                        try? await Task.sleep(for: .seconds(1.5))
-                        showingCopiedConfirmation = false
-                    }
+                actionButton("Play", icon: "play.fill") {
+                    viewModel.speak(sentence, slowly: false)
+                }
+                actionButton("Slow", icon: "tortoise.fill") {
+                    viewModel.speak(sentence, slowly: true)
+                }
+                actionButton(copiedText == sentence ? "Copied" : "Copy", icon: "doc.on.doc") {
+                    copy(sentence)
                 }
             }
 
-            Divider()
-            VStack(alignment: .leading, spacing: 8) {
-                Text("More casual")
-                    .font(.caption.weight(.semibold))
+            if !note.isEmpty {
+                Text(note)
+                    .font(.footnote)
                     .foregroundStyle(.secondary)
-                Text(expression.casual)
-                    .font(.body)
-                    .textSelection(.enabled)
-                HStack(spacing: 12) {
-                    actionButton("Play", icon: "play.fill") {
-                        viewModel.speak(expression.casual, slowly: false)
-                    }
-                    actionButton("Slow", icon: "tortoise.fill") {
-                        viewModel.speak(expression.casual, slowly: true)
-                    }
-                }
-                .padding(.top, 4)
-                if !expression.note.isEmpty {
-                    Text(expression.note)
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                }
             }
 
             Divider()
@@ -172,17 +175,7 @@ struct ContentView: View {
                 Text("Word breakdown")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
-
-                wordBreakdown(expression.breakdown)
-            }
-
-            Divider()
-            VStack(alignment: .leading, spacing: 12) {
-                Text("Casual word breakdown")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-
-                wordBreakdown(expression.casualBreakdown)
+                wordBreakdown(breakdown)
             }
         }
         .cardStyle()
@@ -191,6 +184,15 @@ struct ContentView: View {
                 .fill(DiloPalette.accent)
                 .frame(width: 44, height: 4)
                 .padding(.leading, 18)
+        }
+    }
+
+    private func copy(_ text: String) {
+        UIPasteboard.general.string = text
+        copiedText = text
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            if copiedText == text { copiedText = nil }
         }
     }
 

@@ -14,7 +14,7 @@ final class SpeechService: NSObject, AVSpeechSynthesizerDelegate {
         guard prepareAudioSession() else { return }
         let utterance = AVSpeechUtterance(string: text)
         utterance.voice = preferredSpanishVoice()
-        utterance.rate = slowly ? 0.25 : 0.44
+        utterance.rate = slowly ? 0.18 : 0.44
         utterance.pitchMultiplier = 1.0
         synthesizer.speak(utterance)
     }
